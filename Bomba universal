@@ -1,0 +1,320 @@
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+-- Settings
+local Settings = {
+    BombColor = Color3.fromRGB(15, 15, 18), -- Thin Black Rectangle
+    ExplosionColor = Color3.fromRGB(255, 85, 0),
+    Cooldown = 0, -- Any number (0 = no cooldown)
+    FuseTime = 2.6,
+    BlastRadius = 18
+}
+
+local Colors = {
+    {Name = "Black", Val = Color3.fromRGB(15, 15, 18)},
+    {Name = "Dark Grey", Val = Color3.fromRGB(45, 48, 55)},
+    {Name = "Red", Val = Color3.fromRGB(215, 45, 45)},
+    {Name = "Orange", Val = Color3.fromRGB(255, 110, 0)},
+    {Name = "Yellow", Val = Color3.fromRGB(255, 220, 0)},
+    {Name = "Green", Val = Color3.fromRGB(45, 205, 85)},
+    {Name = "Cyan", Val = Color3.fromRGB(0, 210, 255)},
+    {Name = "Purple", Val = Color3.fromRGB(165, 55, 255)},
+    {Name = "White", Val = Color3.fromRGB(240, 240, 240)}
+}
+
+local bIdx, eIdx = 1, 4
+local lastDrop = 0
+local currentTool
+
+-- Cleanup old UI / Tool if re-executed
+local coreGui = game:GetService("CoreGui")
+if coreGui:FindFirstChild("BombUtilityUI") then
+    coreGui.BombUtilityUI:Destroy()
+end
+local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+if backpack and backpack:FindFirstChild("MM2 Bomb") then
+    backpack["MM2 Bomb"]:Destroy()
+end
+if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("MM2 Bomb") then
+    LocalPlayer.Character["MM2 Bomb"]:Destroy()
+end
+
+-- Build Thin Black Rectangle Bomb
+local function createRectangleBomb(parent, startCFrame)
+    local rect = Instance.new("Part")
+    rect.Name = "ThinRectangleBomb"
+    rect.Shape = Enum.PartType.Block
+    rect.Size = Vector3.new(2.4, 0.25, 1.4) -- Thin rectangle
+    rect.Material = Enum.Material.SmoothPlastic
+    rect.Color = Settings.BombColor
+    rect.CFrame = startCFrame
+    rect.CanCollide = true
+    rect.CanTouch = true
+    rect.CustomPhysicalProperties = PhysicalProperties.new(0.8, 0.5, 0.2)
+    rect.Parent = parent
+
+    -- Subtle blinking LED dot on top center
+    local led = Instance.new("Part")
+    led.Name = "LED"
+    led.Shape = Enum.PartType.Cylinder
+    led.Size = Vector3.new(0.08, 0.25, 0.25)
+    led.Material = Enum.Material.Neon
+    led.Color = Color3.fromRGB(255, 25, 25)
+    led.CanCollide = false
+    led.CanTouch = false
+    led.Massless = true
+    led.CFrame = rect.CFrame * CFrame.new(0, 0.14, 0) * CFrame.Angles(0, 0, math.rad(90))
+    local weld = Instance.new("WeldConstraint")
+    weld.Part0 = rect
+    weld.Part1 = led
+    weld.Parent = rect
+    led.Parent = rect
+
+    return rect, led
+end
+
+-- Detonate bomb (zero damage/knockback/effect on user)
+local function detonateBomb(bombPart)
+    if not bombPart or not bombPart.Parent then return end
+    local pos = bombPart.Position
+    bombPart:Destroy()
+
+    local exp = Instance.new("Explosion")
+    exp.Position = pos
+    exp.BlastRadius = Settings.BlastRadius
+    exp.BlastPressure = 0
+    exp.DestroyJointRadiusPercent = 0
+    exp.Visible = false
+    exp.Parent = workspace
+
+    local wave = Instance.new("Part")
+    wave.Shape = Enum.PartType.Ball
+    wave.Anchored = true
+    wave.CanCollide = false
+    wave.CanTouch = false
+    wave.Material = Enum.Material.Neon
+    wave.Color = Settings.ExplosionColor
+    wave.Size = Vector3.new(2.5, 2.5, 2.5)
+    wave.Position = pos
+    wave.Transparency = 0.2
+    wave.Parent = workspace
+
+    task.spawn(function()
+        for i = 1, 12 do
+            wave.Size = wave.Size + Vector3.new(2.8, 2.8, 2.8)
+            wave.Transparency = 0.2 + (i * 0.065)
+            task.wait(0.02)
+        end
+        wave:Destroy()
+    end)
+end
+
+-- Spawn thin black rectangle at your legs
+local function dropBomb()
+    if Settings.Cooldown > 0 and (tick() - lastDrop < Settings.Cooldown) then return end
+    lastDrop = tick()
+
+    local char = LocalPlayer.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local legPart = char:FindFirstChild("Right Leg") or char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Left Leg") or char:FindFirstChild("LeftLowerLeg")
+    local spawnCFrame = legPart and (legPart.CFrame * CFrame.new(0, -0.8, 0)) or (root.CFrame * CFrame.new(0, -2.6, 0))
+    local bomb, led = createRectangleBomb(workspace, spawnCFrame)
+
+    task.spawn(function()
+        local elapsed = 0
+        while bomb and bomb.Parent and elapsed < Settings.FuseTime do
+            if led and led.Parent then
+                led.Transparency = (led.Transparency == 0) and 0.85 or 0
+            end
+            local step = (elapsed > Settings.FuseTime * 0.65) and 0.12 or 0.3
+            task.wait(step)
+            elapsed += step
+        end
+    end)
+
+    task.delay(Settings.FuseTime, function()
+        detonateBomb(bomb)
+    end)
+end
+
+-- Equippable Tool with NO Handle (nothing appears in your arms/hands)
+local function giveBombTool(autoEquip)
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local char = LocalPlayer.Character
+    if bp and bp:FindFirstChild("MM2 Bomb") then bp["MM2 Bomb"]:Destroy() end
+    if char and char:FindFirstChild("MM2 Bomb") then char["MM2 Bomb"]:Destroy() end
+
+    local tool = Instance.new("Tool")
+    tool.Name = "MM2 Bomb"
+    tool.RequiresHandle = false -- Equips without holding anything in your arms
+    tool.CanBeDropped = false
+
+    tool.Activated:Connect(dropBomb)
+
+    if bp then
+        tool.Parent = bp
+    end
+    if autoEquip and char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum:EquipTool(tool)
+        end
+    end
+    currentTool = tool
+    return tool
+end
+
+giveBombTool(true)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.25)
+    giveBombTool(true)
+end)
+
+-- UI Setup
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "BombUtilityUI"
+Gui.ResetOnSpawn = false
+Gui.Parent = coreGui
+
+local Main = Instance.new("Frame", Gui)
+Main.Size = UDim2.new(0, 240, 0, 222)
+Main.Position = UDim2.new(0.5, -120, 0.38, 0)
+Main.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
+
+local Stroke = Instance.new("UIStroke", Main)
+Stroke.Color = Color3.fromRGB(255, 90, 30)
+Stroke.Thickness = 1.5
+
+local Title = Instance.new("TextLabel", Main)
+Title.Size = UDim2.new(1, -60, 0, 32)
+Title.Position = UDim2.new(0, 12, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "Bomb Menu"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+
+local MinBtn = Instance.new("TextButton", Main)
+MinBtn.Size = UDim2.new(0, 24, 0, 24)
+MinBtn.Position = UDim2.new(1, -54, 0, 4)
+MinBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.new(1, 1, 1)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 16
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
+
+local CloseBtn = Instance.new("TextButton", Main)
+CloseBtn.Size = UDim2.new(0, 24, 0, 24)
+CloseBtn.Position = UDim2.new(1, -28, 0, 4)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(180, 45, 45)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 12
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+local RestoreBtn = Instance.new("TextButton", Gui)
+RestoreBtn.Size = UDim2.new(0, 90, 0, 30)
+RestoreBtn.Position = UDim2.new(0.05, 0, 0.5, 0)
+RestoreBtn.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+RestoreBtn.Text = "Bombs"
+RestoreBtn.TextColor3 = Color3.fromRGB(255, 110, 40)
+RestoreBtn.Font = Enum.Font.GothamBold
+RestoreBtn.TextSize = 13
+RestoreBtn.Visible = false
+RestoreBtn.Active = true
+RestoreBtn.Draggable = true
+Instance.new("UICorner", RestoreBtn).CornerRadius = UDim.new(0, 8)
+local RStroke = Instance.new("UIStroke", RestoreBtn)
+RStroke.Color = Color3.fromRGB(255, 90, 30)
+
+local function makeBtn(text, yPos, color)
+    local btn = Instance.new("TextButton", Main)
+    btn.Size = UDim2.new(1, -24, 0, 34)
+    btn.Position = UDim2.new(0, 12, 0, yPos)
+    btn.BackgroundColor3 = color or Color3.fromRGB(35, 35, 45)
+    btn.Text = text
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 13
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+    return btn
+end
+
+local BombColBtn = makeBtn("Color: Black", 40)
+local ExpColBtn = makeBtn("Explosion: Orange", 82)
+
+local CdLabel = Instance.new("TextLabel", Main)
+CdLabel.Size = UDim2.new(0.56, -12, 0, 34)
+CdLabel.Position = UDim2.new(0, 12, 0, 124)
+CdLabel.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+CdLabel.Text = "Cooldown (sec):"
+CdLabel.TextColor3 = Color3.new(1, 1, 1)
+CdLabel.Font = Enum.Font.GothamSemibold
+CdLabel.TextSize = 13
+Instance.new("UICorner", CdLabel).CornerRadius = UDim.new(0, 7)
+
+local CdBox = Instance.new("TextBox", Main)
+CdBox.Size = UDim2.new(0.44, -16, 0, 34)
+CdBox.Position = UDim2.new(0.56, 4, 0, 124)
+CdBox.BackgroundColor3 = Color3.fromRGB(28, 36, 50)
+CdBox.Text = tostring(Settings.Cooldown)
+CdBox.PlaceholderText = "0"
+CdBox.ClearTextOnFocus = false
+CdBox.TextColor3 = Color3.fromRGB(120, 220, 255)
+CdBox.Font = Enum.Font.GothamBold
+CdBox.TextSize = 13
+Instance.new("UICorner", CdBox).CornerRadius = UDim.new(0, 7)
+
+local EquipBtn = makeBtn("Equip / Give Tool", 166, Color3.fromRGB(205, 70, 30))
+EquipBtn.Font = Enum.Font.GothamBold
+
+BombColBtn.MouseButton1Click:Connect(function()
+    bIdx = (bIdx % #Colors) + 1
+    Settings.BombColor = Colors[bIdx].Val
+    BombColBtn.Text = "Color: " .. Colors[bIdx].Name
+end)
+
+ExpColBtn.MouseButton1Click:Connect(function()
+    eIdx = (eIdx % #Colors) + 1
+    Settings.ExplosionColor = Colors[eIdx].Val
+    ExpColBtn.Text = "Explosion: " .. Colors[eIdx].Name
+end)
+
+CdBox.FocusLost:Connect(function()
+    local num = tonumber(CdBox.Text)
+    if num and num >= 0 then
+        Settings.Cooldown = num
+        CdBox.Text = tostring(num)
+    else
+        CdBox.Text = tostring(Settings.Cooldown)
+    end
+end)
+
+EquipBtn.MouseButton1Click:Connect(function()
+    giveBombTool(true)
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+    Main.Visible = false
+    RestoreBtn.Visible = true
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+    Main.Visible = false
+    RestoreBtn.Visible = true
+end)
+
+RestoreBtn.MouseButton1Click:Connect(function()
+    Main.Visible = true
+    RestoreBtn.Visible = false
+end)
